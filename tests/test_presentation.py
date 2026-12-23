@@ -22,7 +22,7 @@ class PresentationTests(unittest.TestCase):
             name = args[args.index('-output_file') + 1]
             self.assertTrue(name.isascii())
             self.assertEqual(Path(name).name, name)
-            self.assertEqual(cwd.parent, path.parent)
+            self.assertTrue(cwd.parent.samefile(path.parent))
             if run.call_count >= 2:
                 (cwd / name).write_text('ProcessID,msBetweenPresents\n100,5\n100,5\n')
 
