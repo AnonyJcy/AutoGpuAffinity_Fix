@@ -504,7 +504,7 @@ def main() -> int:
     api_binpaths = {Api.LIBLAVA: str(bundled / 'bin/liblava/lava-triangle.exe'),
                     Api.D3D9: str(bundled / 'bin/D3D9-benchmark.exe')}
     api_binpath = api_binpaths[cfg.settings.api]
-    pm_binary = str(bundled / 'bin/PresentMon' / presentmon_binary)
+    presentmon = presentation.PresentMon(bundled / 'bin/PresentMon' / presentmon_binary)
     mode = args.mode or 'simple'
     if not args.mode and not args.non_interactive:
         import binding
@@ -525,7 +525,7 @@ def main() -> int:
     import background_apps
     background_apps.assist(args.non_interactive)
     session_directory = f"captures\\AutoGpuAffinity-{time.strftime('%d%m%y%H%M%S')}-{os.getpid()}"
-    target_gpu = (gpu_selection.auto_select(gpus, cfg.settings.gpu, api_binpath, pm_binary,
+    target_gpu = (gpu_selection.auto_select(gpus, cfg.settings.gpu, api_binpath, presentmon,
                    os.path.join(session_directory, 'gpu-selection'))
                   if cfg.settings.api == Api.LIBLAVA else select_gpu(gpus, cfg.settings.gpu))
     hwids_gpu = [target_gpu.hwid]
@@ -731,7 +731,7 @@ def main() -> int:
 
             if cfg.settings.api == Api.LIBLAVA and cfg.settings.force_fullscreen and composition_mode is None:
                 preflight_directory = os.path.join(session_directory, 'presentation-preflight')
-                initial = presentation.capture(pm_binary, subject, 3,
+                initial = presentmon.capture(subject, 3,
                     os.path.join(preflight_directory, 'direct.csv'))
                 capped = cfg.liblava.fps_cap == 0 and presentation.refresh_paced(initial, refresh_rate)
                 initial_report = {'direct': presentation.public_stats(initial), 'refresh_limit_suspected': capped}
@@ -741,7 +741,7 @@ def main() -> int:
                                     refresh_rate, initial['average_fps'])
                     overlay = presentation.StatusOverlay(subject.pid, f"AutoGpuAffinity - CPU {'+'.join(map(str, members))} / 合成模式")
                     time.sleep(1)
-                    alternative = presentation.capture(pm_binary, subject, 3,
+                    alternative = presentmon.capture(subject, 3,
                         os.path.join(preflight_directory, 'composed.csv'))
                     overlay.check()
                     initial_report['composed'] = presentation.public_stats(alternative)
@@ -768,7 +768,7 @@ def main() -> int:
 
             if overlay:
                 overlay.check()
-            stats = presentation.capture(pm_binary, subject, cfg.settings.benchmark_duration,
+            stats = presentmon.capture(subject, cfg.settings.benchmark_duration,
                 csv_path)
             if overlay:
                 overlay.check()

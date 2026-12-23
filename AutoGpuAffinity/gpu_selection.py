@@ -39,7 +39,7 @@ def auto_select(gpus, selector, binary, presentmon, directory):
                 display.force_fullscreen(process, width, height)
                 overlay = presentation.StatusOverlay(process.pid, f'AutoGpuAffinity GPU {number}')
                 time.sleep(2)
-                stats = presentation.capture(presentmon, process, 3, directory / f'gpu-{number}.csv')
+                stats = presentmon.capture(process, 3, directory / f'gpu-{number}.csv')
                 overlay.check()
                 if presentation.refresh_paced(stats, display.primary_refresh_rate()):
                     raise RuntimeError('被显示刷新率限制，不能据此排名')

@@ -9,35 +9,77 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import tempfile
 
 
-def capture(binary, process, seconds, path):
-    path = Path(path).resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
+class PresentMon:
+    def __init__(self, binary):
+        self.binary = Path(binary).resolve()
+        self.confirmed = False
+
+    def capture(self, process, seconds, path):
+        path = Path(path).resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fallback = self.binary.with_name('PresentMon-1.6.0-x64.exe')
+        for attempt in range(2):
+            binary = self.binary
+            if attempt and not self.confirmed and binary.name == 'PresentMon-1.10.0-x64.exe':
+                binary = fallback
+            if attempt:
+                print(f'PresentMon {reason}，使用 {binary.name} 重试（PID {process.pid}）。')
+            log_path = path.with_suffix('.retry.presentmon.log' if attempt else '.presentmon.log')
+            # Keep Unicode paths out of legacy PresentMon argv. A fresh directory
+            # also prevents a previous CSV from passing as this attempt's output.
+            with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+                output = Path(directory) / 'capture.csv'
+                _record(str(binary), process.pid, seconds, output, log_path)
+                if process.poll() is not None:
+                    raise RuntimeError(f'Renderer exited during capture: {path}')
+                if output.is_file():
+                    output.replace(path)
+                    try:
+                        stats = audit(path, process.pid)
+                        # Keep the same collector for all samples after the first success.
+                        self.binary = binary
+                        self.confirmed = True
+                        stats['presentmon'] = binary.name
+                        return stats
+                    except _EmptyCapture:
+                        reason = 'CSV 中没有帧记录'
+                else:
+                    reason = '未生成 CSV'
+        raise RuntimeError(
+            f'PresentMon 重试后仍{reason}（PID {process.pid}，每次 {seconds} 秒）。'
+            f'请确认渲染窗口可见，并检查系统优化是否禁用了图形事件跟踪（ETW）。'
+            f'日志：{path.with_suffix(".presentmon.log")} 和 {log_path}')
+
+
+def _record(binary, pid, seconds, output, log_path):
     session_name = f'AutoGpuAffinity-{os.getpid()}-{time.monotonic_ns()}'
-    with path.with_suffix('.presentmon.log').open('wb') as log:
+    with log_path.open('wb') as log:
         try:
-            subprocess.run([str(Path(binary).resolve()), '-session_name', session_name, '-no_top',
-                '-timed', str(seconds), '-process_id', str(process.pid), '-output_file', str(path),
+            subprocess.run([binary, '-session_name', session_name, '-no_top',
+                '-timed', str(seconds), '-process_id', str(pid), '-output_file', output.name,
                 '-terminate_after_timed', '-terminate_on_proc_exit'], stdout=log, stderr=subprocess.STDOUT,
-                check=True, timeout=seconds + 20)
+                cwd=output.parent, check=True, timeout=seconds + 20)
         except (subprocess.SubprocessError, OSError):
             try:
-                subprocess.run([str(Path(binary).resolve()), '-session_name', session_name,
+                subprocess.run([binary, '-session_name', session_name,
                     '-terminate_existing'], stdout=log, stderr=subprocess.STDOUT, timeout=5, check=False)
             except (subprocess.SubprocessError, OSError):
                 pass
             raise
-    if process.poll() is not None:
-        raise RuntimeError(f'Renderer exited during capture: {path}')
-    return audit(path, process.pid)
+
+
+class _EmptyCapture(RuntimeError):
+    pass
 
 
 def audit(path, pid):
     with Path(path).open(encoding='utf-8-sig', newline='') as file:
         rows = [{str(k).lower(): v for k, v in row.items()} for row in csv.DictReader(file)]
     if not rows:
-        raise RuntimeError(f'Empty PresentMon capture: {path}')
+        raise _EmptyCapture(f'Empty PresentMon capture: {path}')
     frames = []
     for row in rows:
         if row.get('processid') != str(pid):
